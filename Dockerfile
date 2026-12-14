@@ -20,6 +20,7 @@ COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/migrations ./migrations
 COPY --from=builder /app/scripts ./scripts
+COPY --from=builder /app/server.js ./server.js
 COPY --from=builder /app/next.config.ts ./next.config.ts
 
 RUN mkdir -p /app/uploads
