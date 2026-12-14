@@ -34,20 +34,37 @@ export async function runMigrationsAndSeed(): Promise<void> {
   let lockAcquired = false;
 
   try {
-    // 1. Connect without database to ensure database exists
-    conn = await mysql.createConnection({
-      host: env.DB_HOST,
-      port: env.DB_PORT,
-      user: env.DB_USER,
-      password: env.DB_PASSWORD,
-      multipleStatements: true,
-      timezone: "Z",
-    });
-
-    await conn.query(
-      `CREATE DATABASE IF NOT EXISTS \`${env.DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
-    );
-    await conn.changeUser({ database: env.DB_NAME });
+    // 1. Try connecting directly to DB_NAME first (works on Hostinger/managed hosts
+    // where the DB is pre-created and the user lacks global CREATE DATABASE privilege).
+    try {
+      conn = await mysql.createConnection({
+        host: env.DB_HOST,
+        port: env.DB_PORT,
+        user: env.DB_USER,
+        password: env.DB_PASSWORD,
+        database: env.DB_NAME,
+        multipleStatements: true,
+        timezone: "Z",
+      });
+    } catch (connectErr: unknown) {
+      const code = (connectErr as { code?: string })?.code;
+      if (code !== "ER_BAD_DB_ERROR") {
+        throw connectErr;
+      }
+      // Database does not exist yet: connect without database and create it
+      conn = await mysql.createConnection({
+        host: env.DB_HOST,
+        port: env.DB_PORT,
+        user: env.DB_USER,
+        password: env.DB_PASSWORD,
+        multipleStatements: true,
+        timezone: "Z",
+      });
+      await conn.query(
+        `CREATE DATABASE IF NOT EXISTS \`${env.DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+      );
+      await conn.changeUser({ database: env.DB_NAME });
+    }
 
     // 2. Acquire advisory lock so concurrent startups don't race
     const [lockRows] = await conn.query<RowDataPacket[]>(
