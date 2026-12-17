@@ -17,11 +17,21 @@ const createOrderSchema = z.object({
     )
     .min(1, "Cart cannot be empty"),
   orderType: z.enum(["dine_in", "takeaway"]),
+  isOutsider: z.boolean().default(false),
   tableNo: z.string().trim().max(32).optional().nullable(),
   discount: z.number().min(0).max(1000000).default(0),
   paymentType: z.enum(["cash", "credit"]),
   amountPaid: z.number().min(0).max(10000000),
   customerId: z.number().int().positive().optional().nullable(),
+  creditSplits: z
+    .array(
+      z.object({
+        customerId: z.number().int().positive(),
+        amount: z.number().positive("Split amount must be greater than 0"),
+      })
+    )
+    .optional()
+    .nullable(),
   notes: z.string().trim().max(500).optional().nullable(),
 });
 
@@ -37,6 +47,7 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get("status");
     const customerId = searchParams.get("customerId");
     const userId = searchParams.get("userId");
+    const outsider = searchParams.get("outsider");
     const q = searchParams.get("q")?.trim();
     const page = Math.max(1, Number(searchParams.get("page") || 1) || 1);
     const pageSize = Math.min(
@@ -82,8 +93,13 @@ export async function GET(request: NextRequest) {
       params.push(status);
     }
     if (customerId && /^\d+$/.test(customerId)) {
-      conditions.push("o.customer_id = ?");
-      params.push(Number(customerId));
+      conditions.push(
+        "(o.customer_id = ? OR EXISTS (SELECT 1 FROM order_credit_splits s WHERE s.order_id = o.id AND s.customer_id = ?))"
+      );
+      params.push(Number(customerId), Number(customerId));
+    }
+    if (outsider === "1") {
+      conditions.push("o.is_outsider = 1");
     }
     if (q) {
       conditions.push("(o.order_number LIKE ? OR c.name LIKE ?)");
@@ -105,8 +121,16 @@ export async function GET(request: NextRequest) {
 
     const rows = await query<RowDataPacket[]>(
       `SELECT o.id, o.order_number, o.user_id, u.full_name AS cashier_name,
-              o.customer_id, c.name AS customer_name,
-              o.order_type, o.table_no, o.subtotal, o.discount, o.tax_amount, o.total,
+              o.customer_id,
+              COALESCE(
+                c.name,
+                (SELECT GROUP_CONCAT(c2.name SEPARATOR ', ')
+                 FROM order_credit_splits s2
+                 JOIN customers c2 ON c2.id = s2.customer_id
+                 WHERE s2.order_id = o.id)
+              ) AS customer_name,
+              o.order_type, o.is_outsider, o.outsider_commission_percent, o.outsider_commission_amount,
+              o.table_no, o.subtotal, o.discount, o.tax_amount, o.total,
               o.payment_type, o.amount_paid, o.status, o.notes, o.cancel_reason, o.created_at
        FROM orders o
        JOIN users u ON u.id = o.user_id
@@ -147,9 +171,10 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
-    if (data.paymentType === "credit" && !data.customerId) {
+    const hasSplits = Boolean(data.creditSplits && data.creditSplits.length > 0);
+    if (data.paymentType === "credit" && !data.customerId && !hasSplits) {
       return NextResponse.json(
-        { error: "Customer is required for credit orders" },
+        { error: "Select at least one customer for credit orders" },
         { status: 400 }
       );
     }
@@ -181,11 +206,19 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      // 2. Fetch tax_percent from settings
-      const [taxRows] = await conn.query<RowDataPacket[]>(
-        "SELECT setting_value FROM settings WHERE setting_key = 'tax_percent' LIMIT 1"
+      // 2. Fetch tax_percent & outsider_commission_percent from settings
+      const [settingRows] = await conn.query<RowDataPacket[]>(
+        "SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('tax_percent', 'outsider_commission_percent')"
       );
-      const taxPercent = Math.max(0, Number(taxRows[0]?.setting_value || 0) || 0);
+      const settingMap = new Map(
+        settingRows.map((r) => [String(r.setting_key), String(r.setting_value)])
+      );
+      const taxPercent = Math.max(0, Number(settingMap.get("tax_percent") || 0) || 0);
+      const rawCommPct = Number(settingMap.get("outsider_commission_percent") ?? 20);
+      const outsiderCommPct =
+        data.isOutsider && Number.isFinite(rawCommPct) && rawCommPct >= 0
+          ? Math.min(100, rawCommPct)
+          : 0;
 
       // 3. Calculate exact totals in integer cents
       let subtotalCents = 0;
@@ -218,17 +251,44 @@ export async function POST(request: NextRequest) {
       const taxableCents = subtotalCents - discountCents;
       const taxAmountCents = Math.round((taxableCents * taxPercent) / 100);
       const totalCents = taxableCents + taxAmountCents;
-      const amountPaidCents = toCents(data.amountPaid);
+      const outsiderCommissionCents = data.isOutsider
+        ? Math.round((totalCents * outsiderCommPct) / 100)
+        : 0;
+      const amountPaidCents = hasSplits ? 0 : toCents(data.amountPaid);
 
       if (data.paymentType === "cash" && amountPaidCents < totalCents) {
         throw new HttpError(400, "Amount received cannot be less than total for cash payment");
       }
-      if (data.paymentType === "credit" && amountPaidCents > totalCents) {
+      if (data.paymentType === "credit" && !hasSplits && amountPaidCents > totalCents) {
         throw new HttpError(400, "Amount paid now cannot exceed order total on credit");
       }
 
-      // Verify customer if credit
-      if (data.paymentType === "credit" && data.customerId) {
+      // Normalize & verify split customers or single customer
+      const mergedSplits = new Map<number, number>();
+      if (data.paymentType === "credit" && hasSplits && data.creditSplits) {
+        for (const s of data.creditSplits) {
+          mergedSplits.set(
+            s.customerId,
+            (mergedSplits.get(s.customerId) || 0) + toCents(s.amount)
+          );
+        }
+        const splitSum = Array.from(mergedSplits.values()).reduce((a, b) => a + b, 0);
+        if (splitSum !== totalCents) {
+          throw new HttpError(
+            400,
+            `Split amounts (${toDecimalString(splitSum)}) must equal order total (${toDecimalString(totalCents)})`
+          );
+        }
+        const splitCustIds = Array.from(mergedSplits.keys());
+        const splitPh = splitCustIds.map(() => "?").join(",");
+        const [custRows] = await conn.query<RowDataPacket[]>(
+          `SELECT id FROM customers WHERE id IN (${splitPh})`,
+          splitCustIds
+        );
+        if (custRows.length !== splitCustIds.length) {
+          throw new HttpError(404, "One or more split customers not found");
+        }
+      } else if (data.paymentType === "credit" && data.customerId) {
         const [custRows] = await conn.query<RowDataPacket[]>(
           "SELECT id FROM customers WHERE id = ? LIMIT 1",
           [data.customerId]
@@ -242,15 +302,19 @@ export async function POST(request: NextRequest) {
       const tempOrderNo = `TMP-${crypto.randomBytes(10).toString("hex")}`;
       const [orderRes] = await conn.execute<ResultSetHeader>(
         `INSERT INTO orders (
-          order_number, user_id, customer_id, order_type, table_no,
+          order_number, user_id, customer_id, order_type, is_outsider,
+          outsider_commission_percent, outsider_commission_amount, table_no,
           subtotal, discount, tax_amount, total, payment_type, amount_paid, status, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?)`,
         [
           tempOrderNo,
           auth.user.userId,
-          data.paymentType === "credit" ? (data.customerId ?? null) : null,
+          data.paymentType === "credit" && !hasSplits ? (data.customerId ?? null) : null,
           data.orderType,
-          data.orderType === "dine_in" ? data.tableNo || null : null,
+          data.isOutsider ? 1 : 0,
+          outsiderCommPct.toFixed(2),
+          toDecimalString(outsiderCommissionCents),
+          data.orderType === "dine_in" && !data.isOutsider ? data.tableNo || null : null,
           toDecimalString(subtotalCents),
           toDecimalString(discountCents),
           toDecimalString(taxAmountCents),
@@ -286,8 +350,29 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      // 6. Record customer ledger entries for credit sales
-      if (data.paymentType === "credit" && data.customerId) {
+      // 6. Record customer ledger entries for credit sales (split or single)
+      if (data.paymentType === "credit" && hasSplits && mergedSplits.size > 0) {
+        for (const [splitCustId, splitCents] of mergedSplits.entries()) {
+          const splitAmtStr = toDecimalString(splitCents);
+          await conn.execute(
+            `INSERT INTO order_credit_splits (order_id, customer_id, amount)
+             VALUES (?, ?, ?)`,
+            [orderId, splitCustId, splitAmtStr]
+          );
+          await conn.execute(
+            `INSERT INTO customer_ledger (
+              customer_id, order_id, type, amount, note, created_by
+            ) VALUES (?, ?, 'credit_sale', ?, ?, ?)`,
+            [
+              splitCustId,
+              orderId,
+              splitAmtStr,
+              `Split credit order ${orderNumber}`,
+              auth.user.userId,
+            ]
+          );
+        }
+      } else if (data.paymentType === "credit" && data.customerId) {
         await conn.execute(
           `INSERT INTO customer_ledger (
             customer_id, order_id, type, amount, note, created_by

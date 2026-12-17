@@ -14,6 +14,7 @@ const updateSettingsSchema = z.object({
   currency_symbol: z.string().trim().min(1).max(16),
   tax_percent: z.number().min(0).max(100),
   auto_print: z.boolean(),
+  outsider_commission_percent: z.number().min(0).max(100).default(20),
 });
 
 export async function GET() {
@@ -53,6 +54,7 @@ export async function PUT(request: NextRequest) {
       ["currency_symbol", parsed.data.currency_symbol],
       ["tax_percent", String(parsed.data.tax_percent)],
       ["auto_print", String(parsed.data.auto_print)],
+      ["outsider_commission_percent", String(parsed.data.outsider_commission_percent)],
     ];
 
     for (const [key, value] of entries) {

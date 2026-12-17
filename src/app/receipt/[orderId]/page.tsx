@@ -3,7 +3,12 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Printer, ArrowLeft, Loader2 } from "lucide-react";
-import { ReceiptItem, ReceiptOrder, ReceiptView } from "@/components/ReceiptView";
+import {
+  ReceiptItem,
+  ReceiptOrder,
+  ReceiptSplit,
+  ReceiptView,
+} from "@/components/ReceiptView";
 import type { AppSettings } from "@/lib/settings";
 
 export default function ReceiptPage() {
@@ -13,6 +18,7 @@ export default function ReceiptPage() {
 
   const [order, setOrder] = useState<ReceiptOrder | null>(null);
   const [items, setItems] = useState<ReceiptItem[]>([]);
+  const [splits, setSplits] = useState<ReceiptSplit[]>([]);
   const [customerBalance, setCustomerBalance] = useState<number | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [error, setError] = useState("");
@@ -36,6 +42,7 @@ export default function ReceiptPage() {
         if (!active) return;
         setOrder(orderData.order);
         setItems(orderData.items);
+        setSplits(orderData.splits || []);
         setCustomerBalance(orderData.customerBalance);
         setSettings(settingsData.settings);
       } catch {
@@ -119,6 +126,7 @@ export default function ReceiptPage() {
       <ReceiptView
         order={order}
         items={items}
+        splits={splits}
         customerBalance={customerBalance}
         settings={settings}
         formattedDate={formattedDate}

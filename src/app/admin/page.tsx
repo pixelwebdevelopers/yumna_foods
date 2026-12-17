@@ -23,6 +23,7 @@ import {
   CreditCard,
   Calendar,
   AlertCircle,
+  Wallet,
   Loader2,
 } from "lucide-react";
 import { formatMoney } from "@/lib/money";
@@ -35,6 +36,8 @@ interface DashboardData {
     creditGivenToday: number;
     monthSales: number;
     totalOutstandingCredit: number;
+    todayExpenses?: number;
+    monthExpenses?: number;
   };
   charts: {
     dailySeries: Array<{
@@ -132,6 +135,18 @@ export default function AdminDashboardPage() {
       value: formatMoney(data.cards.totalOutstandingCredit, sym),
       icon: AlertCircle,
       color: "bg-red-50 text-red-600",
+    },
+    {
+      label: "Today's Expenses",
+      value: formatMoney(data.cards.todayExpenses || 0, sym),
+      icon: Wallet,
+      color: "bg-rose-50 text-rose-600",
+    },
+    {
+      label: "This Month's Expenses",
+      value: formatMoney(data.cards.monthExpenses || 0, sym),
+      icon: Wallet,
+      color: "bg-stone-100 text-stone-700",
     },
   ];
 

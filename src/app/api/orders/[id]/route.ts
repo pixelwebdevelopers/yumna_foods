@@ -40,6 +40,15 @@ export async function GET(
       [orderId]
     );
 
+    const splits = await query<RowDataPacket[]>(
+      `SELECT s.customer_id, c.name AS customer_name, s.amount
+       FROM order_credit_splits s
+       JOIN customers c ON c.id = s.customer_id
+       WHERE s.order_id = ?
+       ORDER BY s.id ASC`,
+      [orderId]
+    );
+
     let customerBalance: number | null = null;
     if (order.customer_id) {
       const [balRow] = await query<RowDataPacket[]>(
@@ -57,6 +66,7 @@ export async function GET(
     return NextResponse.json({
       order,
       items,
+      splits,
       customerBalance,
     });
   } catch (err) {

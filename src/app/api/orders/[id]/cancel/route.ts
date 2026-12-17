@@ -52,22 +52,46 @@ export async function POST(
         [parsed.data.reason, auth.user.userId, orderId]
       );
 
-      // Reverse credit ledger impact if this was a credit order
-      if (order.payment_type === "credit" && order.customer_id) {
-        const netCreditAddedCents = toCents(order.total) - toCents(order.amount_paid);
-        if (netCreditAddedCents !== 0) {
-          await conn.execute(
-            `INSERT INTO customer_ledger (
-              customer_id, order_id, type, amount, note, created_by
-            ) VALUES (?, ?, 'adjustment', ?, ?, ?)`,
-            [
-              order.customer_id,
-              orderId,
-              toDecimalString(-netCreditAddedCents),
-              `Reversal for cancelled order ${order.order_number}: ${parsed.data.reason}`,
-              auth.user.userId,
-            ]
-          );
+      // Reverse credit ledger impact if this was a credit order (split or single)
+      if (order.payment_type === "credit") {
+        const [splitRows] = await conn.query<RowDataPacket[]>(
+          "SELECT customer_id, amount FROM order_credit_splits WHERE order_id = ?",
+          [orderId]
+        );
+        if (splitRows.length > 0) {
+          for (const sp of splitRows) {
+            const spCents = toCents(sp.amount);
+            if (spCents !== 0) {
+              await conn.execute(
+                `INSERT INTO customer_ledger (
+                  customer_id, order_id, type, amount, note, created_by
+                ) VALUES (?, ?, 'adjustment', ?, ?, ?)`,
+                [
+                  sp.customer_id,
+                  orderId,
+                  toDecimalString(-spCents),
+                  `Reversal for cancelled split order ${order.order_number}: ${parsed.data.reason}`,
+                  auth.user.userId,
+                ]
+              );
+            }
+          }
+        } else if (order.customer_id) {
+          const netCreditAddedCents = toCents(order.total) - toCents(order.amount_paid);
+          if (netCreditAddedCents !== 0) {
+            await conn.execute(
+              `INSERT INTO customer_ledger (
+                customer_id, order_id, type, amount, note, created_by
+              ) VALUES (?, ?, 'adjustment', ?, ?, ?)`,
+              [
+                order.customer_id,
+                orderId,
+                toDecimalString(-netCreditAddedCents),
+                `Reversal for cancelled order ${order.order_number}: ${parsed.data.reason}`,
+                auth.user.userId,
+              ]
+            );
+          }
         }
       }
     });

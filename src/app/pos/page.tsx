@@ -72,6 +72,7 @@ export default function PosPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [cart, setCart] = useState<CartItem[]>([]);
   const [orderType, setOrderType] = useState<"dine_in" | "takeaway">("dine_in");
+  const [isOutsider, setIsOutsider] = useState(false);
   const [tableNo, setTableNo] = useState("");
   const [discountInput, setDiscountInput] = useState("");
   const [notes, setNotes] = useState("");
@@ -91,6 +92,8 @@ export default function PosPage() {
   const [customerSearch, setCustomerSearch] = useState("");
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
   const [creditPaidNowInput, setCreditPaidNowInput] = useState("0");
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitRows, setSplitRows] = useState<Array<{ customer: Customer; amount: string }>>([]);
   const [showNewCustomer, setShowNewCustomer] = useState(false);
   const [newCustName, setNewCustName] = useState("");
   const [newCustPhone, setNewCustPhone] = useState("");
@@ -210,6 +213,8 @@ export default function PosPage() {
     setDiscountInput("");
     setTableNo("");
     setNotes("");
+    setIsOutsider(false);
+    setOrderType("dine_in");
     setConfirmClearOpen(false);
     setMobileView("menu");
   }
@@ -225,6 +230,8 @@ export default function PosPage() {
     setCreditPaidNowInput("0");
     setCustomerSearch("");
     setSelectedCustomerId(null);
+    setSplitMode(false);
+    setSplitRows([]);
     setShowNewCustomer(false);
     setPaymentModal("credit");
     try {
@@ -258,7 +265,11 @@ export default function PosPage() {
       }
       const created: Customer = data.customer;
       setCustomers((prev) => [created, ...prev]);
-      setSelectedCustomerId(created.id);
+      if (splitMode) {
+        setSplitRows((prev) => [...prev, { customer: created, amount: "" }]);
+      } else {
+        setSelectedCustomerId(created.id);
+      }
       setShowNewCustomer(false);
       setNewCustName("");
       setNewCustPhone("");
@@ -283,13 +294,29 @@ export default function PosPage() {
       return;
     }
     if (type === "credit") {
-      if (!selectedCustomerId) {
-        toast.error("Please select a customer");
-        return;
-      }
-      if (toCents(amountPaid) > totalCents || amountPaid < 0) {
-        toast.error("Amount paid now must be between 0 and total");
-        return;
+      if (splitMode) {
+        if (splitRows.length < 2) {
+          toast.error("Select at least 2 customers to split the bill");
+          return;
+        }
+        const splitSumCents = splitRows.reduce((s, r) => s + toCents(r.amount || 0), 0);
+        if (splitRows.some((r) => toCents(r.amount || 0) <= 0)) {
+          toast.error("Every split customer must have an amount greater than 0");
+          return;
+        }
+        if (splitSumCents !== totalCents) {
+          toast.error("Split amounts must equal the order total");
+          return;
+        }
+      } else {
+        if (!selectedCustomerId) {
+          toast.error("Please select a customer");
+          return;
+        }
+        if (toCents(amountPaid) > totalCents || amountPaid < 0) {
+          toast.error("Amount paid now must be between 0 and total");
+          return;
+        }
       }
     }
 
@@ -304,11 +331,19 @@ export default function PosPage() {
             quantity: c.quantity,
           })),
           orderType,
-          tableNo: orderType === "dine_in" ? tableNo.trim() || null : null,
+          isOutsider,
+          tableNo: orderType === "dine_in" && !isOutsider ? tableNo.trim() || null : null,
           discount: fromCents(discountCents),
           paymentType: type,
-          amountPaid,
-          customerId: type === "credit" ? selectedCustomerId : null,
+          amountPaid: splitMode ? 0 : amountPaid,
+          customerId: type === "credit" && !splitMode ? selectedCustomerId : null,
+          creditSplits:
+            type === "credit" && splitMode
+              ? splitRows.map((r) => ({
+                  customerId: r.customer.id,
+                  amount: fromCents(toCents(r.amount || 0)),
+                }))
+              : null,
           notes: notes.trim() || null,
         }),
       });
@@ -580,12 +615,15 @@ export default function PosPage() {
 
           {/* Order Type & Table */}
           <div className="shrink-0 px-4 py-2.5 border-b border-stone-100 bg-stone-50/70 space-y-2">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={() => setOrderType("dine_in")}
+                onClick={() => {
+                  setOrderType("dine_in");
+                  setIsOutsider(false);
+                }}
                 className={`rounded-xl py-2 text-xs font-bold border transition ${
-                  orderType === "dine_in"
+                  orderType === "dine_in" && !isOutsider
                     ? "bg-stone-900 text-white border-stone-900"
                     : "bg-white text-stone-700 border-stone-200"
                 }`}
@@ -594,18 +632,35 @@ export default function PosPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setOrderType("takeaway")}
+                onClick={() => {
+                  setOrderType("takeaway");
+                  setIsOutsider(false);
+                }}
                 className={`rounded-xl py-2 text-xs font-bold border transition ${
-                  orderType === "takeaway"
+                  orderType === "takeaway" && !isOutsider
                     ? "bg-stone-900 text-white border-stone-900"
                     : "bg-white text-stone-700 border-stone-200"
                 }`}
               >
                 Takeaway
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderType("takeaway");
+                  setIsOutsider(true);
+                }}
+                className={`rounded-xl py-2 text-xs font-bold border transition ${
+                  isOutsider
+                    ? "bg-orange-600 text-white border-orange-600"
+                    : "bg-white text-stone-700 border-stone-200"
+                }`}
+              >
+                Outsider
+              </button>
             </div>
             <div className="flex gap-2">
-              {orderType === "dine_in" && (
+              {orderType === "dine_in" && !isOutsider && (
                 <input
                   type="text"
                   value={tableNo}
@@ -864,11 +919,32 @@ export default function PosPage() {
               </span>
             </div>
 
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-stone-100 p-1">
+              <button
+                type="button"
+                onClick={() => setSplitMode(false)}
+                className={`rounded-lg py-2 text-xs font-bold transition ${
+                  !splitMode ? "bg-white text-stone-900 shadow-sm" : "text-stone-600"
+                }`}
+              >
+                Single Customer
+              </button>
+              <button
+                type="button"
+                onClick={() => setSplitMode(true)}
+                className={`rounded-lg py-2 text-xs font-bold transition ${
+                  splitMode ? "bg-orange-600 text-white shadow-sm" : "text-stone-600"
+                }`}
+              >
+                Split Between Customers
+              </button>
+            </div>
+
             {!showNewCustomer ? (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="text-sm font-medium text-stone-700">
-                    Select Customer
+                    {splitMode ? "Add Customers to Split" : "Select Customer"}
                   </label>
                   <button
                     type="button"
@@ -886,36 +962,150 @@ export default function PosPage() {
                   placeholder="Search customer by name or phone..."
                   className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm focus:border-orange-500 focus:outline-none"
                 />
-                <div className="max-h-44 overflow-y-auto rounded-xl border border-stone-200 divide-y divide-stone-100">
+                <div className="max-h-36 overflow-y-auto rounded-xl border border-stone-200 divide-y divide-stone-100">
                   {filteredCustomers.length === 0 ? (
                     <div className="p-3 text-center text-xs text-stone-400">
                       No customers found. Click &quot;New Customer&quot; to add one.
                     </div>
                   ) : (
-                    filteredCustomers.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setSelectedCustomerId(c.id)}
-                        className={`w-full flex items-center justify-between px-3.5 py-2.5 text-left text-sm transition ${
-                          selectedCustomerId === c.id
-                            ? "bg-orange-50 text-orange-900 font-semibold"
-                            : "hover:bg-stone-50"
-                        }`}
-                      >
-                        <div>
-                          <div>{c.name}</div>
-                          {c.phone && (
-                            <div className="text-xs text-stone-500">{c.phone}</div>
-                          )}
-                        </div>
-                        <div className="text-xs font-semibold text-stone-600">
-                          Bal: {formatMoney(c.balance, sym)}
-                        </div>
-                      </button>
-                    ))
+                    filteredCustomers.map((c) => {
+                      const inSplit = splitRows.some((r) => r.customer.id === c.id);
+                      const isSelected = splitMode ? inSplit : selectedCustomerId === c.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            if (!splitMode) {
+                              setSelectedCustomerId(c.id);
+                            } else if (!inSplit) {
+                              setSplitRows((prev) => [...prev, { customer: c, amount: "" }]);
+                            }
+                          }}
+                          className={`w-full flex items-center justify-between px-3.5 py-2 text-left text-sm transition ${
+                            isSelected
+                              ? "bg-orange-50 text-orange-900 font-semibold"
+                              : "hover:bg-stone-50"
+                          }`}
+                        >
+                          <div>
+                            <div>{c.name}</div>
+                            {c.phone && (
+                              <div className="text-xs text-stone-500">{c.phone}</div>
+                            )}
+                          </div>
+                          <div className="text-xs font-semibold text-stone-600">
+                            {splitMode && inSplit
+                              ? "Added ✓"
+                              : `Bal: ${formatMoney(c.balance, sym)}`}
+                          </div>
+                        </button>
+                      );
+                    })
                   )}
                 </div>
+
+                {splitMode && (
+                  <div className="rounded-2xl border border-stone-200 bg-stone-50 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase text-stone-600">
+                        Split Shares ({splitRows.length})
+                      </span>
+                      {splitRows.length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const n = splitRows.length;
+                            const each = Math.floor(totalCents / n);
+                            const rem = totalCents - each * n;
+                            setSplitRows((prev) =>
+                              prev.map((r, idx) => ({
+                                ...r,
+                                amount: String(fromCents(each + (idx === 0 ? rem : 0))),
+                              }))
+                            );
+                          }}
+                          className="text-xs font-semibold text-orange-600 hover:underline"
+                        >
+                          Split Equally
+                        </button>
+                      )}
+                    </div>
+
+                    {splitRows.length === 0 ? (
+                      <p className="text-xs text-stone-400 text-center py-2">
+                        Tap 2 or more customers above to split this bill.
+                      </p>
+                    ) : (
+                      <div className="space-y-2 max-h-40 overflow-y-auto">
+                        {splitRows.map((row) => (
+                          <div
+                            key={row.customer.id}
+                            className="flex items-center justify-between gap-2 bg-white rounded-xl border border-stone-200 px-3 py-1.5"
+                          >
+                            <span className="text-xs font-semibold text-stone-800 truncate flex-1">
+                              {row.customer.name}
+                            </span>
+                            <input
+                              type="number"
+                              min="0.01"
+                              step="0.01"
+                              value={row.amount}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSplitRows((prev) =>
+                                  prev.map((r) =>
+                                    r.customer.id === row.customer.id
+                                      ? { ...r, amount: val }
+                                      : r
+                                  )
+                                );
+                              }}
+                              placeholder="Amount"
+                              className="w-24 rounded-lg border border-stone-300 px-2 py-1 text-right text-xs font-bold"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSplitRows((prev) =>
+                                  prev.filter((r) => r.customer.id !== row.customer.id)
+                                )
+                              }
+                              className="text-stone-400 hover:text-red-600 p-1"
+                              aria-label="Remove customer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {(() => {
+                      const assignedCents = splitRows.reduce(
+                        (s, r) => s + toCents(r.amount || 0),
+                        0
+                      );
+                      const remainingCents = totalCents - assignedCents;
+                      return (
+                        <div className="flex justify-between text-xs font-semibold pt-1 border-t border-stone-200">
+                          <span className="text-stone-600">
+                            Assigned: {formatMoney(fromCents(assignedCents), sym)}
+                          </span>
+                          <span
+                            className={
+                              remainingCents === 0 ? "text-emerald-700" : "text-red-600"
+                            }
+                          >
+                            {remainingCents === 0
+                              ? "Exact Match ✓"
+                              : `Remaining: ${formatMoney(fromCents(remainingCents), sym)}`}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
               </div>
             ) : (
               <form
@@ -959,34 +1149,44 @@ export default function PosPage() {
               </form>
             )}
 
-            <div>
-              <label className="block text-sm font-medium text-stone-700 mb-1">
-                Amount Paid Now ({sym}) — Optional partial payment
-              </label>
-              <input
-                type="number"
-                min="0"
-                max={totalAmount}
-                step="1"
-                value={creditPaidNowInput}
-                onChange={(e) => setCreditPaidNowInput(e.target.value)}
-                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-base font-bold focus:border-orange-500 focus:outline-none"
-              />
-              <p className="mt-1 text-xs text-stone-500">
-                Remaining added to customer balance:{" "}
-                <strong className="text-stone-800">
-                  {formatMoney(
-                    Math.max(0, totalAmount - Number(creditPaidNowInput || 0)),
-                    sym
-                  )}
-                </strong>
-              </p>
-            </div>
+            {!splitMode && (
+              <div>
+                <label className="block text-sm font-medium text-stone-700 mb-1">
+                  Amount Paid Now ({sym}) — Optional partial payment
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max={totalAmount}
+                  step="1"
+                  value={creditPaidNowInput}
+                  onChange={(e) => setCreditPaidNowInput(e.target.value)}
+                  className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-base font-bold focus:border-orange-500 focus:outline-none"
+                />
+                <p className="mt-1 text-xs text-stone-500">
+                  Remaining added to customer balance:{" "}
+                  <strong className="text-stone-800">
+                    {formatMoney(
+                      Math.max(0, totalAmount - Number(creditPaidNowInput || 0)),
+                      sym
+                    )}
+                  </strong>
+                </p>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                disabled={submitting || !selectedCustomerId}
+                disabled={
+                  submitting ||
+                  (!splitMode
+                    ? !selectedCustomerId
+                    : splitRows.length < 2 ||
+                      splitRows.some((r) => toCents(r.amount || 0) <= 0) ||
+                      splitRows.reduce((s, r) => s + toCents(r.amount || 0), 0) !==
+                        totalCents)
+                }
                 onClick={() => submitOrder("credit", false)}
                 className="flex items-center justify-center gap-2 rounded-2xl border border-stone-300 bg-white py-3.5 text-sm font-bold text-stone-800 hover:bg-stone-50 disabled:opacity-50"
               >
@@ -995,7 +1195,15 @@ export default function PosPage() {
               </button>
               <button
                 type="button"
-                disabled={submitting || !selectedCustomerId}
+                disabled={
+                  submitting ||
+                  (!splitMode
+                    ? !selectedCustomerId
+                    : splitRows.length < 2 ||
+                      splitRows.some((r) => toCents(r.amount || 0) <= 0) ||
+                      splitRows.reduce((s, r) => s + toCents(r.amount || 0), 0) !==
+                        totalCents)
+                }
                 onClick={() => submitOrder("credit", true)}
                 className="flex items-center justify-center gap-2 rounded-2xl bg-orange-600 py-3.5 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-50"
               >

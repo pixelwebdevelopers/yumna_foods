@@ -53,6 +53,20 @@ export async function GET(request: NextRequest) {
        FROM customer_ledger`
     );
 
+    // 3b. Today's & This Month's Expenses
+    const [todayExpRow] = await query<RowDataPacket[]>(
+      "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE expense_date = ?",
+      [todayStr]
+    );
+    const [my, mm] = monthStr.split("-").map(Number);
+    const expMonthStart = `${my}-${String(mm).padStart(2, "0")}-01`;
+    const expMonthEnd =
+      mm === 12 ? `${my + 1}-01-01` : `${my}-${String(mm + 1).padStart(2, "0")}-01`;
+    const [monthExpRow] = await query<RowDataPacket[]>(
+      "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE expense_date >= ? AND expense_date < ?",
+      [expMonthStart, expMonthEnd]
+    );
+
     // 4. Daily sales chart for last N days
     const [ty, tm, td] = todayStr.split("-").map(Number);
     const dateLabels: string[] = [];
@@ -132,6 +146,8 @@ export async function GET(request: NextRequest) {
         creditGivenToday: Number(todayRow?.credit_given || 0),
         monthSales: Number(monthRow?.month_sales || 0),
         totalOutstandingCredit: Math.max(0, Number(creditRow?.total_outstanding || 0)),
+        todayExpenses: Number(todayExpRow?.total || 0),
+        monthExpenses: Number(monthExpRow?.total || 0),
       },
       charts: {
         dailySeries,

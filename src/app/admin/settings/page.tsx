@@ -167,6 +167,29 @@ export default function AdminSettingsPage() {
 
         <div>
           <label className="block text-sm font-medium text-stone-700 mb-1">
+            Outsider Commission (%)
+          </label>
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="0.5"
+            value={form.outsider_commission_percent}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                outsider_commission_percent: Number(e.target.value || 0),
+              })
+            }
+            className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm"
+          />
+          <p className="mt-1 text-xs text-stone-500">
+            Default 20%. Applied to new Outsider orders (e.g. 15%, 20%, 25%).
+          </p>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-stone-700 mb-1">
             Slip Print Mode
           </label>
           <select

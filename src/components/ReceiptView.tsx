@@ -10,6 +10,7 @@ export interface ReceiptOrder {
   cashier_name: string;
   customer_name: string | null;
   order_type: "dine_in" | "takeaway";
+  is_outsider?: number;
   table_no: string | null;
   subtotal: number;
   discount: number;
@@ -20,6 +21,12 @@ export interface ReceiptOrder {
   status: "completed" | "cancelled";
   notes: string | null;
   created_at: string;
+}
+
+export interface ReceiptSplit {
+  customer_id: number;
+  customer_name: string;
+  amount: number;
 }
 
 export interface ReceiptItem {
@@ -33,6 +40,7 @@ export interface ReceiptItem {
 interface ReceiptViewProps {
   order: ReceiptOrder;
   items: ReceiptItem[];
+  splits?: ReceiptSplit[];
   customerBalance: number | null;
   settings: AppSettings;
   formattedDate: string;
@@ -57,6 +65,7 @@ const PAPER_ITEM_LAYOUT: Record<
 export function ReceiptView({
   order,
   items,
+  splits = [],
   customerBalance,
   settings,
   formattedDate,
@@ -163,7 +172,9 @@ export function ReceiptView({
               <div className="flex justify-between">
                 <span>Type:</span>
                 <span>
-                  {order.order_type === "dine_in"
+                  {order.is_outsider
+                    ? "Outsider"
+                    : order.order_type === "dine_in"
                     ? `Dine-In${order.table_no ? ` (Table ${order.table_no})` : ""}`
                     : "Takeaway"}
                 </span>
@@ -249,7 +260,20 @@ export function ReceiptView({
                       <span>{formatMoney(changeDue, sym)}</span>
                     </div>
                   )}
-                  {order.payment_type === "credit" && (
+                  {order.payment_type === "credit" && splits.length > 0 && (
+                    <div className="pt-1 space-y-0.5">
+                      <div className="font-bold">Split Credit Shares:</div>
+                      {splits.map((sp) => (
+                        <div key={sp.customer_id} className="flex justify-between">
+                          <span>{sp.customer_name}:</span>
+                          <span className="font-semibold">
+                            {formatMoney(sp.amount, sym)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {order.payment_type === "credit" && splits.length === 0 && (
                     <>
                       <div className="flex justify-between font-bold">
                         <span>Order Balance:</span>

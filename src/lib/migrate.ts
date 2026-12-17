@@ -171,6 +171,7 @@ async function seedDefaultSettings(conn: mysql.Connection, currencySymbol: strin
     currency_symbol: currencySymbol || "Rs.",
     tax_percent: "0",
     auto_print: "true",
+    outsider_commission_percent: "20",
   };
 
   for (const [key, value] of Object.entries(defaults)) {
