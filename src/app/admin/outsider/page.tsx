@@ -9,9 +9,12 @@ import {
   Calendar,
   Printer,
   Settings,
+  Trash2,
   Loader2,
 } from "lucide-react";
 import { formatMoney } from "@/lib/money";
+import { useToast } from "@/components/ToastProvider";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 
 interface OutsiderOrder {
   id: number;
@@ -27,6 +30,7 @@ interface OutsiderOrder {
 }
 
 export default function AdminOutsiderPage() {
+  const toast = useToast();
   const todayLocal = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Karachi",
     year: "numeric",
@@ -53,32 +57,51 @@ export default function AdminOutsiderPage() {
     currentRatePercent: 20,
   });
   const [orders, setOrders] = useState<OutsiderOrder[]>([]);
+  const [deleteTarget, setDeleteTarget] = useState<OutsiderOrder | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const param = type === "daily" ? `date=${date}` : `month=${month}`;
+      const [oRes, sRes] = await Promise.all([
+        fetch(`/api/outsider?type=${type}&${param}`),
+        fetch("/api/settings"),
+      ]);
+      const oData = await oRes.json();
+      const sData = await sRes.json();
+      if (oData.summary) setSummary(oData.summary);
+      setOrders(oData.orders || []);
+      if (sData.settings?.currency_symbol) setSym(sData.settings.currency_symbol);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
-    let active = true;
-    async function load() {
-      setLoading(true);
-      try {
-        const param = type === "daily" ? `date=${date}` : `month=${month}`;
-        const [oRes, sRes] = await Promise.all([
-          fetch(`/api/outsider?type=${type}&${param}`),
-          fetch("/api/settings"),
-        ]);
-        const oData = await oRes.json();
-        const sData = await sRes.json();
-        if (!active) return;
-        if (oData.summary) setSummary(oData.summary);
-        setOrders(oData.orders || []);
-        if (sData.settings?.currency_symbol) setSym(sData.settings.currency_symbol);
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
     load();
-    return () => {
-      active = false;
-    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type, date, month]);
+
+  async function handleDeleteOrder() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/orders/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || "Failed to delete outsider order");
+        return;
+      }
+      toast.success(`Order ${deleteTarget.order_number} deleted`);
+      setDeleteTarget(null);
+      await load();
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -288,7 +311,7 @@ export default function AdminOutsiderPage() {
                         {o.status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
                       <Link
                         href={`/receipt/${o.id}`}
                         className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
@@ -296,6 +319,14 @@ export default function AdminOutsiderPage() {
                         <Printer className="h-3.5 w-3.5" />
                         Slip
                       </Link>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(o)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -304,6 +335,16 @@ export default function AdminOutsiderPage() {
           </div>
         )}
       </div>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete Outsider Order ${deleteTarget?.order_number || ""}?`}
+        message="This will permanently delete the outsider order, its items, and any associated credit ledger entries."
+        confirmLabel="Delete Order"
+        destructive
+        loading={deleting}
+        onConfirm={handleDeleteOrder}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { RowDataPacket } from "mysql2/promise";
-import { execute, query } from "@/lib/db";
+import { ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { execute, query, withTransaction } from "@/lib/db";
 import { requireApiAdmin } from "@/lib/auth";
 
 const updateCustomerSchema = z.object({
@@ -142,5 +142,42 @@ export async function PATCH(
   } catch (err) {
     console.error("Update customer error:", err);
     return NextResponse.json({ error: "Failed to update customer" }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  _request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireApiAdmin();
+  if (auth.error) return auth.error;
+
+  try {
+    const { id } = await context.params;
+    const customerId = Number(id);
+    if (!Number.isInteger(customerId) || customerId <= 0) {
+      return NextResponse.json({ error: "Invalid customer ID" }, { status: 400 });
+    }
+
+    const deleted = await withTransaction(async (conn) => {
+      // Remove split references first (FK is ON DELETE RESTRICT)
+      await conn.execute("DELETE FROM order_credit_splits WHERE customer_id = ?", [
+        customerId,
+      ]);
+      const [res] = await conn.execute<ResultSetHeader>(
+        "DELETE FROM customers WHERE id = ?",
+        [customerId]
+      );
+      return res.affectedRows > 0;
+    });
+
+    if (!deleted) {
+      return NextResponse.json({ error: "Customer not found" }, { status: 404 });
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("Delete customer error:", err);
+    return NextResponse.json({ error: "Failed to delete customer" }, { status: 500 });
   }
 }

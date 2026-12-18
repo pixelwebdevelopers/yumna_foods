@@ -2,9 +2,10 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Search, Plus, ArrowRight, X, Loader2 } from "lucide-react";
+import { Search, Plus, ArrowRight, Trash2, X, Loader2 } from "lucide-react";
 import { formatMoney } from "@/lib/money";
 import { useToast } from "@/components/ToastProvider";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 
 interface CustomerRow {
   id: number;
@@ -28,6 +29,9 @@ export default function AdminCustomersPage() {
   const [phone, setPhone] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<CustomerRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -72,6 +76,26 @@ export default function AdminCustomersPage() {
       await load();
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDeleteCustomer() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/customers/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || "Failed to delete customer");
+        return;
+      }
+      toast.success(`Customer "${deleteTarget.name}" deleted`);
+      setDeleteTarget(null);
+      await load();
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -152,7 +176,7 @@ export default function AdminCustomersPage() {
                     <td className="px-4 py-3 text-right font-extrabold text-orange-700">
                       {formatMoney(c.balance, sym)}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
                       <Link
                         href={`/admin/customers/${c.id}`}
                         className="inline-flex items-center gap-1 rounded-lg border border-stone-200 px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
@@ -160,6 +184,14 @@ export default function AdminCustomersPage() {
                         View Ledger
                         <ArrowRight className="h-3.5 w-3.5" />
                       </Link>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(c)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -237,6 +269,16 @@ export default function AdminCustomersPage() {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete Customer "${deleteTarget?.name || ""}"?`}
+        message="This will permanently delete this customer account and their credit ledger history."
+        confirmLabel="Delete Customer"
+        destructive
+        loading={deleting}
+        onConfirm={handleDeleteCustomer}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

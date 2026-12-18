@@ -2,9 +2,10 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Search, Eye, Printer, Ban, X, Loader2 } from "lucide-react";
+import { Search, Eye, Printer, Ban, Trash2, X, Loader2 } from "lucide-react";
 import { formatMoney } from "@/lib/money";
 import { useToast } from "@/components/ToastProvider";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 
 interface OrderRow {
   id: number;
@@ -61,6 +62,10 @@ export default function AdminOrdersPage() {
   const [cancelTarget, setCancelTarget] = useState<OrderRow | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelling, setCancelling] = useState(false);
+
+  // Delete Confirm
+  const [deleteTarget, setDeleteTarget] = useState<OrderRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   async function loadOrders(targetPage = page) {
     setLoading(true);
@@ -147,6 +152,27 @@ export default function AdminOrdersPage() {
       await loadOrders();
     } finally {
       setCancelling(false);
+    }
+  }
+
+  async function handleDeleteOrder() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/orders/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || "Failed to delete order");
+        return;
+      }
+      toast.success(`Order ${deleteTarget.order_number} deleted`);
+      setDeleteTarget(null);
+      setSelectedOrder(null);
+      await loadOrders();
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -318,6 +344,14 @@ export default function AdminOrdersPage() {
                         <Printer className="h-3.5 w-3.5" />
                         Slip
                       </Link>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(o)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -518,6 +552,16 @@ export default function AdminOrdersPage() {
           </form>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete Order ${deleteTarget?.order_number || ""}?`}
+        message="This will permanently delete the order, its items, and any associated credit ledger entries."
+        confirmLabel="Delete Order"
+        destructive
+        loading={deleting}
+        onConfirm={handleDeleteOrder}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

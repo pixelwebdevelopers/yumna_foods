@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { RowDataPacket } from "mysql2/promise";
-import { query } from "@/lib/db";
-import { requireApiAuth } from "@/lib/auth";
+import { query, withTransaction } from "@/lib/db";
+import { requireApiAdmin, requireApiAuth } from "@/lib/auth";
 
 export async function GET(
   _request: NextRequest,
@@ -72,5 +72,40 @@ export async function GET(
   } catch (err) {
     console.error("Get order error:", err);
     return NextResponse.json({ error: "Failed to load order" }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  _request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireApiAdmin();
+  if (auth.error) return auth.error;
+
+  try {
+    const { id } = await context.params;
+    const orderId = Number(id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      return NextResponse.json({ error: "Invalid order ID" }, { status: 400 });
+    }
+
+    const deleted = await withTransaction(async (conn) => {
+      // Remove any credit ledger entries linked to this order so balances stay accurate
+      await conn.execute("DELETE FROM customer_ledger WHERE order_id = ?", [orderId]);
+      const [res] = await conn.execute<import("mysql2/promise").ResultSetHeader>(
+        "DELETE FROM orders WHERE id = ?",
+        [orderId]
+      );
+      return res.affectedRows > 0;
+    });
+
+    if (!deleted) {
+      return NextResponse.json({ error: "Order not found" }, { status: 404 });
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("Delete order error:", err);
+    return NextResponse.json({ error: "Failed to delete order" }, { status: 500 });
   }
 }
